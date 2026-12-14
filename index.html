@@ -303,7 +303,7 @@ dialog::backdrop{background:var(--paper)}
 dialog.startup[open]{
   display:grid;place-items:center;overflow:hidden;padding:0;
   background:#211e1a;color:var(--paper);
-  animation:startup-exit 580ms cubic-bezier(.76,0,.24,1) 1460ms forwards;
+  animation:none;
 }
 .startup::backdrop{background:transparent}
 .startup-content{display:grid;justify-items:center;gap:clamp(16px,3vw,34px);padding-inline:20px;text-align:center}
@@ -512,7 +512,10 @@ body{position:relative;background:var(--paper)}
 .startup-content{gap:clamp(22px,4svh,48px)}
 .startup-caption{order:2;font:400 clamp(10px,.9vw,15px)/1.4 var(--ui);letter-spacing:.19em;animation:caption-in .65s .55s both}
 .startup-skip{color:inherit;opacity:.8;bottom:max(4vh,env(safe-area-inset-bottom))}
-.startup:after{content:"";position:absolute;inset:auto 0 0;height:2px;background:var(--paper);transform-origin:left;animation:trace 1.46s cubic-bezier(.2,.6,.35,1) both}
+dialog.startup.ready{animation:startup-exit 580ms cubic-bezier(.76,0,.24,1) forwards}
+.startup-meter{width:85%;height:2px;background:#ffffff24;order:1}
+.startup-meter i{display:block;width:100%;height:100%;background:white;transform-origin:left;transform:scaleX(0);transition:transform .18s ease-out}
+.startup-skip:disabled{visibility:hidden}
 @keyframes trace{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @keyframes caption-in{from{opacity:0;transform:translateY(7px)}}
 @media(max-width:700px){
@@ -1792,7 +1795,7 @@ function installMedia(root,signal){
 return {resource,installMedia};})();
 modules["dist/src/tilt.js"]=(()=>{
 // Device readings never leave the browser. Enable once per document, only by a tap.
-let enabled=false;
+let enabled=false,tiltOptOut=false;
 function installTilt(root,signal){
   const ru=document.documentElement.lang==='ru';
   const msg=(r,e)=>ru?r:e;
@@ -1803,7 +1806,15 @@ function installTilt(root,signal){
   const chips=[...root.querySelectorAll('.tilt-switch')];
   const info=get('#card-instruction');
   const initial=info.textContent;
-  const sensor=window.DeviceOrientationEvent;
+  const orientation=window.DeviceOrientationEvent,motion=window.DeviceMotionEvent;
+  const sensor=orientation?.requestPermission?orientation:motion?.requestPermission?motion:orientation||motion;
+  let usingOrientation=false;
+  function gravity(e){
+    if(usingOrientation)return;
+    const g=e.accelerationIncludingGravity;
+    if(!g||![g.x,g.y,g.z].every(Number.isFinite)||Math.hypot(g.x,g.y,g.z)<1)return;
+    sample({beta:Math.atan2(-g.y,g.z)*180/Math.PI,gamma:Math.atan2(g.x,Math.hypot(g.y,g.z))*180/Math.PI});
+  }
   const canUse=!!sensor&&window.isSecureContext;
   const seen=new Set();
   const on=(el,event,handler)=>el.addEventListener(event,handler,{signal});
@@ -1847,13 +1858,14 @@ function installTilt(root,signal){
   }
   function stop(reason=''){
     ++epoch;enabled=waiting=false;clearTimeout(timeout);
-    window.removeEventListener('deviceorientation',sample);
+    window.removeEventListener('deviceorientation',sample);window.removeEventListener('devicemotion',gravity);
     state=reason;centre();labels();
   }
   function sample(e){
     if(!enabled||document.hidden||!Number.isFinite(e.beta)||!Number.isFinite(e.gamma))return;
     if(waiting){waiting=false;clearTimeout(timeout);labels()}
-    if(!seen.size)return;
+    if(e.type==='deviceorientation'&&!usingOrientation){usingOrientation=true;base=null}
+
     const angle=screen.orientation?.angle??window.orientation??0;
     if(!base||base.angle!==angle)base={b:e.beta,g:e.gamma,angle};
     // Fold equivalent Euler angles at the vertical seam.
@@ -1868,18 +1880,20 @@ function installTilt(root,signal){
     if(!frame)frame=requestAnimationFrame(tick);
   }
   function connect(){
-    enabled=true;waiting=true;labels();
+    enabled=true;waiting=true;usingOrientation=false;labels();
+    window.addEventListener('devicemotion',gravity,{passive:true,signal});
     window.addEventListener('deviceorientation',sample,{passive:true,signal});
-    timeout=setTimeout(()=>stop(msg('Датчик недоступен. Управляй пальцем.','No sensor data. Drag instead.')),4500);
+    timeout=setTimeout(()=>stop(),4500);
   }
   async function toggle(){
-    if(enabled){stop();return}
+    if(enabled){tiltOptOut=true;stop();return}
     if(waiting||!canUse||reduce.matches)return;
     const token=++epoch;
     waiting=true;state='';labels();
     let grant=false;
     try{grant=typeof sensor.requestPermission!=='function'||await sensor.requestPermission()==='granted'}catch{}
     if(signal.aborted||token!==epoch)return;
+    tiltOptOut=!grant;
     if(!grant){stop(msg('Нет доступа к датчику. Управляй пальцем.','Access denied. Drag instead.'));return}
     connect();
   }
@@ -1888,8 +1902,7 @@ function installTilt(root,signal){
     for(const e of entries){
       if(e.isIntersecting)seen.add(e.target);else seen.delete(e.target);
     }
-    if(!seen.size&&enabled)centre();
-    else if(enabled)dispatch();
+    if(enabled)dispatch();
   },{rootMargin:'60px'});
   for(const el of [card,cloud,stack])observer.observe(el);
   for(const chip of chips)on(chip,'click',toggle);
@@ -1897,7 +1910,7 @@ function installTilt(root,signal){
   on(mobile,'change',labels);
   on(document,'visibilitychange',()=>{if(enabled)centre()});
   on(window,'orientationchange',()=>{if(enabled)centre()});
-  if(enabled&&canUse&&!reduce.matches)connect();else labels();
+  if(canUse&&!reduce.matches&&(enabled||(!tiltOptOut&&!sensor.requestPermission&&(mobile.matches||navigator.maxTouchPoints>0))))connect();else labels();
   on(signal,'abort',()=>{observer.disconnect();cancelAnimationFrame(frame);clearTimeout(timeout);info.textContent=initial});
 }
 
@@ -2243,7 +2256,11 @@ function installFrames(root,signal){
   let w,h,unit,selected=null,locked=false,raf=0,last=0,start=null,visible=false;
   const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
   function run(){if(!raf&&visible)raf=requestAnimationFrame(draw)}
-  let tiltX=0,tiltY=0;
+  let tiltX=0,tiltY=0,pausedAt;
+  on(root,'directionchange',()=>{
+    if(root.motionPaused)pausedAt=performance.now();
+    else if(pausedAt!==undefined){if(start!==null)start+=performance.now()-pausedAt;pausedAt=undefined;run()}
+  });
   on(cloud,'incline',e=>{
     tiltX=e.detail.x;tiltY=e.detail.y;
     if(!selected)run();
@@ -2279,6 +2296,7 @@ function installFrames(root,signal){
   function draw(now){
     raf=0;
     if(!visible||!unit)return;
+    if(root.motionPaused&&!selected&&!root.classList.contains('cloud-done'))return;
     start??=now;
     if(selected)start=now-1200;
     const ease=reduce.matches?1:1-Math.exp(-Math.min(50,last?now-last:16)/82);
@@ -2653,7 +2671,9 @@ function installEditor(root,signal,reduce){
       if(frac===1)stopAuto();
       else queue();
     }
-    const back=root.classList.contains('edit-done');target=back?manualPosition:reduce.matches?1:clamp(-start/travel);
+    const back=root.classList.contains('edit-done');
+    const frozen=!back&&!reduce.matches&&autoStart===null&&root.motionPaused&&progress!==null;
+    target=frozen?progress:back?manualPosition:reduce.matches?1:autoStart!==null?clamp(-start/travel):Math.max(progress??0,clamp(-start/travel));
     if(lastScroll!==null&&start!==lastScroll && scrub!==null)endPlayback();
     const dt=last?Math.min(64,now-last):16;
     last=now;
@@ -2679,7 +2699,7 @@ function installEditor(root,signal,reduce){
     if(!playing){
       displayTime=scrub;
     }
-    const entering=back||reduce.matches?1:ease(clamp(1-start/Math.max(1,innerHeight*.85)));
+    const entering=back||reduce.matches?1:Math.max(geometry?.entering||0,ease(clamp(1-start/Math.max(1,innerHeight*.85))));
     app.style.transform=entering===1?'none':'perspective(1600px) rotateX('+((1-entering)*7)+'deg) scale('+(.85+.15*entering)+')';
     app.style.opacity=.32+.68*entering;
     if(!geometry||old===null||entering<1||geometry.entering!==entering){measure();geometry.entering=entering}
@@ -2742,6 +2762,7 @@ function installEditor(root,signal,reduce){
     if(progress!==null&&progress<=(i===0 ? .05 : starts[i])){on[i]=true;seek(stops[i]);return}
     const at=playing?displayTime:scrub;stopAuto();endPlayback();scrub=at;hold=true;on[i]=!on[i];queue();
   }));
+  listen(root,'directionchange',queue);
   listen(source,'loadeddata',queue);
   listen(root,'beforeback',stopAuto);
   listen(root,'editdone',()=>{stopAuto();endPlayback();queue()});listen(source,'seeked',queue);
@@ -2772,7 +2793,7 @@ function installEditor(root,signal,reduce){
   all('.ed-thumb img').forEach(img=>listen(img,'load',queue));
   const observer=new IntersectionObserver(([entry])=>{
     view=entry.isIntersecting;
-    if(view){progress=null;last=0;queue()}
+    if(view){last=0;queue()}
     else {stopAuto();endPlayback()}
   },{rootMargin:'120px'});
   observer.observe(scene);
@@ -2816,18 +2837,21 @@ function installNumbers(root,signal,reduce){
   const counter=stats[0].querySelector('.cut-value');
   const finalValue=counter.textContent;
   const index=scene.querySelector('.cut-index span');
-  let active=-1,frame=0,countFrame=0,opened=false;
+  let active=-1,frame=0,countFrame=0,opened=false,peak=0,elapsed=0,previousTime=0,returning=false;
+  root.addEventListener('directionchange',()=>{previousTime=performance.now();queue()},{signal});
   const clamp=x=>Math.max(0,Math.min(1,x));
 
   function count(){
-    const start=performance.now()+445;
+    elapsed=0;previousTime=performance.now();
     function tick(now){
-      const t=clamp((now-start)/1050);
+      if(!root.motionPaused&&opened)elapsed+=Math.max(0,now-previousTime);
+      previousTime=now;
+      const t=clamp((elapsed-445)/1050);
       const n=Math.round(3000000*(1-(1-t)**3));
       counter.textContent=String(n).padStart(7,'0').replace(/(\d)(?=(\d{3})+$)/g,'$1 ');
       if(t<1)countFrame=requestAnimationFrame(tick);
     }
-    tick(start);
+    tick(previousTime);
   }
   function prepare(film){
     if(reduce.matches || navigator.connection?.saveData || film.hasAttribute('src'))return;
@@ -2879,21 +2903,25 @@ function installNumbers(root,signal,reduce){
     frame=0;
     const r=scene.getBoundingClientRect();
     const h=screen.offsetHeight;
-    const p=clamp(-r.top/Math.max(1,r.height-h));
+    const here=clamp(-r.top/Math.max(1,r.height-h));
+    if(!root.motionPaused)peak=Math.max(peak,here);
+    const p=peak;
     const visible=r.bottom>0 && r.top<innerHeight;
     if(root.classList.contains('numbers-done')){
       opened=false;screen.classList.remove('open');select(-1);
       header.classList.toggle('night',r.top<=header.offsetHeight);return;
     }
-    const closing=opened ? p>.007 : p>.021;
+    const closing=r.top<=0 && (opened||(!root.motionPaused&&p>.021));
     opened=!reduce.matches && closing;
     screen.classList.toggle('open',opened);
     header.classList.toggle('night', (reduce.matches?r.top<=0:opened));
     if(!visible || reduce.matches || !opened){
-      select(-1);
+      if(active>=0&&!returning){films.forEach(f=>f.pause());returning=true}
       return;
     }
     const next=p> (active===2 ? .682 : .70) ? 2 : p>(active>0 ? .384 : .40) ? 1 : 0;
+    if(returning&&active===next&&!root.motionPaused&&films[next].currentTime<4.5&&!navigator.connection?.saveData)films[next].play().catch(()=>{});
+    if(!root.motionPaused)returning=false;
     select(next);
     screen.style.setProperty('--played',clamp((p-.021)/.959));
     screen.style.setProperty('--out',clamp((h-r.bottom)/h));
@@ -2909,7 +2937,7 @@ function installNumbers(root,signal,reduce){
   reduce.addEventListener('change',queue,{signal});
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden)films.forEach(f=>f.pause());
-    else if(active>=0 && films[active].currentTime<4.5)play(active);
+    else if(active>=0&&opened&&!returning&&films[active].hasAttribute('src')&&films[active].currentTime<4.5)films[active].play().catch(()=>{});
   },{signal});
   signal.addEventListener('abort',()=>{
     clearTimeout(timer);warmup.disconnect();size.disconnect();cancelAnimationFrame(frame);cancelAnimationFrame(countFrame);
@@ -3016,7 +3044,8 @@ function printLift(root,signal){
     frame=0;
     if(!active||reduce.matches||root.classList.contains("author-done"))return;
     const r=scene.getBoundingClientRect(),h=innerHeight;
-    const target=Math.max(0,Math.min(1,(h-r.top)/(h+r.height)));
+    if(root.motionPaused)return;
+    const target=Math.max(pos||0,Math.min(1,(h-r.top)/(h+r.height)));
     const dt=last?Math.min(60,now-last):16;
     last=now;
     pos=pos===null?target:pos+(target-pos)*(1-Math.exp(-dt/105));
@@ -3026,7 +3055,7 @@ function printLift(root,signal){
   function queue(){if(active&&!frame)frame=requestAnimationFrame(paint)}
   const view=new IntersectionObserver(([entry])=>{
     active=entry.isIntersecting;
-    if(!active)pos=null;
+    if(!active)last=0;
     queue();
   },{rootMargin:'100px'});
   view.observe(scene);
@@ -3074,12 +3103,12 @@ function installProcess(root,signal,reduce){
   film.addEventListener('loadeddata',()=>film.classList.add('ready'),{signal});
   if(!running&&!reduce.matches)area.classList.add('route-restored');
   function paint(){
-    const active=(!root.classList.contains('process-done')||area.classList.contains("manual-pass"))&&running&&visible&&!document.hidden;
+    const active=(!root.motionPaused||area.classList.contains('manual-pass'))&&running&&visible&&!document.hidden;
     area.classList.toggle('route-live',active);
     syncMotion(active);
     area.classList.toggle('route-static',reduce.matches);
     toggle.hidden=reduce.matches;
-    toggle.textContent=running&&(!root.classList.contains('process-done')||area.classList.contains('manual-pass'))?(ru?'Пауза':'Pause'):progress>=1?(ru?'Повторить':'Replay'):(ru?'Продолжить':'Resume');
+    toggle.textContent=running&&(!root.motionPaused||area.classList.contains('manual-pass'))?(ru?'Пауза':'Pause'):progress>=1?(ru?'Повторить':'Replay'):(ru?'Продолжить':'Resume');
     root.dataset.processPlayback=running?'on':'off';
     root.dataset.processIndex=String(index);root.dataset.processProgress=String(progress);
     area.dataset.step=String(index);
@@ -3112,14 +3141,14 @@ function installProcess(root,signal,reduce){
   },{signal}));
   root.addEventListener('processdone',()=>{area.classList.remove('manual-pass','route-picked');paint()},{signal});
   toggle.addEventListener('click',()=>{
-    if(root.classList.contains('process-done')&&!area.classList.contains('manual-pass')){area.classList.add('manual-pass');running=false}
+    if(root.motionPaused&&!area.classList.contains('manual-pass')){area.classList.add('manual-pass');running=false}
     if(progress>=1){index=0;progress=0}
     area.classList.remove('route-restored','route-picked');running=!running;paint();
   },{signal});
-  let started=false;
+  root.addEventListener('directionchange',()=>{area.classList.remove('manual-pass');paint()},{signal});
   const watch=new IntersectionObserver(([entry])=>{
-    if(started&&!entry.isIntersecting){root.classList.add('process-done');area.classList.remove('manual-pass','route-picked')}
-    if(entry.intersectionRatio>=.38)started=true;
+
+
     visible=entry.isIntersecting&&entry.intersectionRatio>=.38;
     paint();
   },{threshold:[0,.38]});
@@ -3228,6 +3257,12 @@ function installWorkHover(root,sourceFor,signal){
   let current,override=false,pin=0,travel=0;
   let blend=0,target=0,paintFrame=0,lastPaint=0,lastScroll=0,settleTimer,settled=null;
   const stage=panel.querySelector('.format-stage');
+  let furthest=0;
+  listen(root,'directionchange',()=>{
+    if(override)return;
+    if(root.motionPaused){cancelAnimationFrame(paintFrame);paintFrame=lastPaint=0;clearTimeout(settleTimer)}
+    else {lastScroll=NaN;queue();moveTo(target)}
+  });
   const smooth=x=>x*x*(3-2*x);
   function paint(time){
     paintFrame=0;
@@ -3283,7 +3318,8 @@ function installWorkHover(root,sourceFor,signal){
 
     if(override)return;
     if(!travel||root.classList.contains('work-done'))return;
-    const progress=(pin-rect.top)/travel;
+    if(root.motionPaused)return;
+    const progress=furthest=Math.max(furthest,(pin-rect.top)/travel);
     if(progress===lastScroll)return;
     if(rect.bottom<0&&blend!==1){clearTimeout(settleTimer);blend=target=1;stage.style.setProperty('--mix','1');format('tall');lastScroll=progress;return}
     lastScroll=progress;
@@ -3291,9 +3327,9 @@ function installWorkHover(root,sourceFor,signal){
     const value=Math.max(0,Math.min(1,(progress-.12)/.66));
     if(settled===1&&value>.46||settled===0&&value<.54)return;
     settled=null;
-    moveTo(value);
+    moveTo(Math.max(blend,value));
     // Finish a partially scrolled transition instead of leaving two images overlaid.
-    if(value>0&&value<1)settleTimer=setTimeout(()=>{settled=value>=.5?1:0;moveTo(settled)},170);
+    if(value>=.5&&value<1)settleTimer=setTimeout(()=>{settled=1;moveTo(1)},170);
   }
   override=!!galleryState.format;
   if(galleryState.format==='tall'||galleryState.restoreReels){
@@ -3623,6 +3659,7 @@ function showStartup(caption        , skipLabel        ) {
     <div class="startup-content">
       <p class="startup-caption" id="startup-caption" tabindex="-1" autofocus></p>
       ${signature}
+      <div class="startup-meter" role="progressbar" aria-labelledby="startup-caption" aria-valuenow="0"><i></i></div>
     </div>
     <button class="startup-skip" type="button"></button>`;
 
@@ -3631,15 +3668,18 @@ function showStartup(caption        , skipLabel        ) {
   skip.textContent = skipLabel;
   document.body.append(screen);
 
-  const fallback = window.setTimeout(() => screen.close(), 3000);
-  screen.addEventListener('close', () => {
-    window.clearTimeout(fallback);
-    screen.remove();
-  }, {once: true});
-  skip.addEventListener('click', () => screen.close());
-  screen.addEventListener('animationend', event => {
-    if (event.target === screen && event.animationName === 'startup-exit') screen.close();
-  });
+  const bar=screen.querySelector('.startup-meter');
+  let done=0,ready=false;
+  function advance(){
+    bar.setAttribute('aria-valuenow',String(++done*25));
+    bar.firstChild.style.transform='scaleX('+done/4+')';
+  }
+  const close=()=>{if(ready&&screen.open)screen.close()};
+  screen.addEventListener('cancel',e=>{if(!ready)e.preventDefault()});
+  screen.addEventListener('close',()=>screen.remove(),{once:true});
+  skip.disabled=true;
+  skip.addEventListener('click',close);
+  screen.addEventListener('animationend',e=>{if(e.animationName==='startup-exit')close()});
   screen.showModal();
 
   for (const stroke of screen.querySelectorAll('path')) {
@@ -3650,6 +3690,30 @@ function showStartup(caption        , skipLabel        ) {
       stroke.style.strokeDasharray = 'none';
     }, {once: true});
   }
+  return async function afterMount(){
+    advance();
+    const hero=document.querySelector('#intro img');
+    function bounded(job,ms){
+      let timer;
+      return Promise.race([job,new Promise((_,fail)=>timer=setTimeout(fail,ms))]).finally(()=>clearTimeout(timer));
+    }
+    const imageReady=async()=>{
+      try{
+        await bounded(hero.decode(),15000);
+      }catch{
+        const alt=hero.src.includes('-mobile')?'media-hero-img-1181.webp':'media-hero-img-1181-mobile.webp';
+        hero.src=alt;
+        try{await bounded(hero.decode(),6000)}catch{hero.hidden=true}
+      }
+    };
+    await Promise.all([imageReady().finally(advance),bounded(document.fonts?.ready||Promise.resolve(),4500).catch(()=>{}).then(advance)]);
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    advance();ready=true;skip.disabled=false;
+    const ink=[...screen.querySelectorAll('path')].flatMap(el=>el.getAnimations?.()||[]);
+    await bounded(Promise.allSettled(ink.map(a=>a.finished)),1800).catch(()=>{});
+    screen.classList.add('ready');
+    setTimeout(close,850);
+  };
 }
 
 return {signature,showStartup};})();
@@ -4196,49 +4260,32 @@ function startReveals(root            ,signal            ){
   signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
 }
 
-function returnScroll(root            ,signal            ){
-  const get=(s       )=>root.querySelector             (s) ;
-  const edit=get('#edit'), pin=get('.ed-pin'), stage=get('.format-stage');
-  const numbers=get('#numbers'), about=get('#about'), track=get('.scroll-track');
-  let last=scrollY;
-  const top=(el            )=>el.getBoundingClientRect().top;
-  // Collapse visited pin distances before the browser calculates a link's destination.
-  // Preserve the actual section on screen, even for an upward swipe within the editor.
-  function release(){
-    if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
-    const flags=root.classList;
-    if(['intro','cloud','work','numbers','author','edit','process'].every(name=>flags.contains(name+'-done')))return;
-    flags.add('intro-done');
-    const header=get('.header-inner').offsetHeight;
-    const atEdit=top(edit)<=header+1;
-    const atNumbers=atEdit||top(numbers)<=0;
-    const atWork=atNumbers||top(track)<=parseFloat(track.style.getPropertyValue('--pin'))+1;
-    if(top(get('.frame-cloud'))<innerHeight)flags.add('cloud-done');
-    if(top(about)<innerHeight)flags.add('author-done');
-    if(top(get('.route-stage'))<innerHeight&&!flags.contains('process-done')){
-      flags.add('process-done');root.dispatchEvent(new Event('processdone'));
+function returnScroll(root,signal){
+  let y=scrollY;
+  root.motionPaused=false;
+  const held=new Set();
+  function direction(){
+    const next=Math.max(0,Math.min(scrollY,document.documentElement.scrollHeight-innerHeight));
+    if(next===y)return;
+    const pause=next<y&&!root.hasAttribute('data-walkthrough');
+    y=next;
+    if(root.motionPaused===pause)return;
+    root.motionPaused=pause;
+    if(pause){
+      for(const area of root.querySelectorAll('.cut-picture,.folio,.reveal,.sign-off,.cut-shutter')){
+        for(const a of area.getAnimations?.({subtree:true})||[]){
+          if(a.playState==='running'&&!a.effect?.target?.closest('.silver-dust')&&a.effect?.getTiming().iterations!==Infinity){
+            a.pause();held.add(a);
+          }
+        }
+      }
+    }else{
+      for(const a of held)if(a.playState==='paused')a.play();
+      held.clear();
     }
-    const finishWork=atWork&&!flags.contains('work-done');
-    const finishNumbers=atNumbers&&!flags.contains('numbers-done');
-    const finishEdit=atEdit&&!flags.contains('edit-done');
-    if(!finishWork&&!finishNumbers&&!finishEdit)return;
-    const anchor=top(get('#collaboration'))<innerHeight?get('#collaboration'):
-      atEdit?pin:top(edit)<innerHeight?edit:atNumbers?get('.cut-screen'):
-      top(about)<innerHeight?about:get('.collection:not([inert])');
-    const y=top(anchor);
-    if(finishWork){flags.add('work-done');root.dispatchEvent(new Event('workdone'))}
-    if(finishNumbers)flags.add('numbers-done');
-    if(finishEdit){flags.add('edit-done');root.dispatchEvent(new Event('editdone'))}
-    const dy=top(anchor)-y;
-    if(Math.abs(dy)>.5)window.scrollBy({top:dy,behavior:'instant'});
-    last=scrollY;
+    root.dispatchEvent(new Event('directionchange'));
   }
-  root.addEventListener('beforeback',release,{signal});
-  window.addEventListener('scroll',()=>{
-    const up=scrollY<last-.5;
-    last=scrollY;
-    if(up&&!root.hasAttribute('data-walkthrough'))release();
-  },{passive:true,signal});
+  window.addEventListener('scroll',direction,{passive:true,capture:true,signal});
 }
 
 return {startReveals,returnScroll};})();
@@ -4421,7 +4468,7 @@ function startMotion(root             , signal             ) {
     const t=Math.min(1,progress*2.7);
     const fade=t*t*(3-2*t);
     const plain=root.classList.contains('intro-done')||reduce.matches;
-    const wash=plain?0:fade;
+    const wash=plain?0:root.motionPaused?Number(cover.dataset.wash||0):fade;
     const key=wash.toFixed(3);
     if(cover.dataset.wash!==key){
       cover.dataset.wash=key;
@@ -4474,13 +4521,11 @@ function track(name           , detail         = {}) {
 }
 
 function requestedLanguage()       {
-  const query = new URLSearchParams(location.search).get('lang');
-  if (query === 'ru' || query === 'en') return query;
   try {
     const saved = localStorage.getItem('foclli-language');
     if (saved === 'ru' || saved === 'en') return saved;
   } catch { /* Browsing modes may disable storage. */ }
-  return /^ru(?:-|$)/i.test(navigator.language) ? 'ru' : 'en';
+  return 'en';
 }
 
 const root = document.querySelector             ('#site') ;
@@ -4624,8 +4669,9 @@ function bindPreviews(root             , signal             ) {
   installWorkHover(root, (card             ) => ({url: videos.get(card.dataset.hoverProject )}), signal);
 }
 const startupCopy = dictionary(language);
-showStartup(startupCopy.startupCaption, startupCopy.startupSkip);
+const finishStartup=showStartup(startupCopy.startupCaption, startupCopy.startupSkip);
 render();
+finishStartup?.();
 if (location.hash) requestAnimationFrame(() => navigate(location.hash, true));
 
 window.addEventListener('hashchange', () => {
@@ -4641,6 +4687,10 @@ root.addEventListener('click', event => {
   if (eventName) track(eventName             );
 
   const selectedLanguage = target.dataset.language                    ;
+  if(selectedLanguage===language){
+    try{localStorage.setItem('foclli-language',language)}catch{}
+    return;
+  }
   if (selectedLanguage && selectedLanguage !== language) {
     const active = root.querySelector             ('.site-header') .dataset.scene ;
     const wasAtEnd=active==='contact' && scrollY+innerHeight>=document.documentElement.scrollHeight-2;
@@ -4652,7 +4702,7 @@ root.addEventListener('click', event => {
     language = selectedLanguage;
     try { localStorage.setItem('foclli-language', language); } catch { /* optional */ }
     const locationUrl = new URL(location.href);
-    locationUrl.searchParams.set('lang', language);
+    locationUrl.searchParams.delete('lang');
     history.replaceState(history.state, '', locationUrl);
     root.classList.add('restoring');
     render();
