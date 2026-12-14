@@ -1058,7 +1058,7 @@ html[lang] .bio .collaboration-stats dd{font-size:clamp(27px,2.9vw,44px)}
 
 /* Interactive cut, scoped to the edit desk. */
 .ed{--room:calc(100svh - var(--header));--blue:#77baff;--panel:#222326;--border:#393b3e;--tracks:clamp(146px,12vw,198px);--run:460svh;position:relative;overflow-anchor:none}
-.ed:after{content:'';display:block;height:var(--run)}
+.ed:after{content:'';display:block;height:calc(var(--remaining,1) * var(--run))}
 .ed-pin{position:sticky;top:var(--header);min-height:var(--room);display:grid;place-items:center}
 .ed-fit{width:min(92vw,1550px,calc(var(--room)*1.86));margin:auto;min-width:0}
 .ed button{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:none;padding:0;background:transparent;color:inherit;white-space:nowrap;line-height:1.15}
@@ -1573,6 +1573,7 @@ dialog.startup .startup-signature path{stroke:#fff}
 .numbers-done .cut-stat{position:relative;clip-path:none;opacity:1;transform:none;transition:none}
 .numbers-done .cut-stat{padding:5svh 0}
 .numbers-done .cut-stat .cut-value{font-size:min(15vw,108px)}
+.numbers-done .cut-shot{transition:none;transform:none}
 .numbers-done .cut-shot:first-child{opacity:.25;transform:none;transition:none}
 .numbers-done .cut-index{display:none}
 .numbers-done .cut-shutter{display:none}
@@ -1743,9 +1744,36 @@ body{overflow-anchor:none}
   <div id="site"></div>
   <noscript>Enable JavaScript to use this site. <span lang="ru">Для работы сайта включите JavaScript.</span></noscript>
   <script type="module">const modules={};
+const filmsReady=new Map();
+async function loadFilms(files,advance){
+  if(location.protocol==='file:'){files.forEach(advance);return}
+  const pending=files.slice();
+  async function worker(){
+    while(pending.length){
+      const path=pending.shift();
+      for(let attempt=0;attempt<2;attempt++){
+        const controller=new AbortController();
+        const timer=setTimeout(()=>controller.abort(),90000);
+        try{
+          const response=await fetch(path,{signal:controller.signal,cache:attempt?'reload':'default'});
+          if(response.status!==200)throw Error('HTTP '+response.status);
+          const data=await response.blob();
+          if(!data.size||data.type.includes('text'))throw Error('Invalid video');
+          filmsReady.set(path,URL.createObjectURL(data));
+          break;
+        }catch(error){
+          if(attempt)console.warn('Direct playback fallback',path,error);
+        }finally{clearTimeout(timer)}
+      }
+      advance();
+    }
+  }
+  await Promise.all(Array.from({length:4},worker));
+}
 modules["dist/src/assets.js"]=(()=>{
 // The portable build provides a resolver for embedded files. The web edition uses relative URLs.
 function resource(path){
+  if(filmsReady.has(path))return filmsReady.get(path);
   return typeof localFile==='function' ? localFile(path) : path;
 }
 
@@ -2546,7 +2574,25 @@ function installEditor(root,signal,reduce){
   const graph=get('.ed-graph path'),points=get('.ed-graph g'),wheels=all('.ed-wheels i');
   const on=tracks.map(()=>true),ruler=get('.ed-head input');
   let scrub=null;
-  let manualPosition=1;
+  let manualPosition=1,base=0;
+  listen(root,'travelstep',({detail:dy})=>{
+    if(reduce.matches||root.classList.contains('edit-done'))return;
+    const r=scene.getBoundingClientRect();
+    const used=(parseFloat(getComputedStyle(pin).top)||0)-r.top;
+    const run=r.height-pin.offsetHeight;
+    if(run<=0)return;
+    const position=scrollY;
+    if(used>=run){
+      root.classList.add('edit-done');
+      window.scrollTo({top:position-run,behavior:'instant'});
+      queue();
+    }else if(dy<0&&used-dy>0&&autoStart===null){
+      base=progress??0;
+      scene.style.setProperty('--remaining',1-base);
+      window.scrollTo({top:position+dy-used,behavior:'instant'});
+      queue();
+    }
+  });
   let frame=0,last=0,progress=null,target=0,step=-1,view=false,autoStart=null;
   let playing=false,playFrom=0,displayTime=null,lastScroll=null,hold=false,geometry;
   const resetLabel=t('Сначала','Restart'),skipLabel=t('К финалу','Skip to final');
@@ -2673,7 +2719,7 @@ function installEditor(root,signal,reduce){
     }
     const back=root.classList.contains('edit-done');
     const frozen=!back&&!reduce.matches&&autoStart===null&&root.motionPaused&&progress!==null;
-    target=frozen?progress:back?manualPosition:reduce.matches?1:autoStart!==null?clamp(-start/travel):Math.max(progress??0,clamp(-start/travel));
+    target=frozen?progress:back?manualPosition:reduce.matches?1:autoStart!==null?clamp(-start/travel):Math.max(progress??0,base+(1-base)*clamp(-start/travel));
     if(lastScroll!==null&&start!==lastScroll && scrub!==null)endPlayback();
     const dt=last?Math.min(64,now-last):16;
     last=now;
@@ -2841,6 +2887,24 @@ function installNumbers(root,signal,reduce){
   root.addEventListener('directionchange',()=>{previousTime=performance.now();queue()},{signal});
   const clamp=x=>Math.max(0,Math.min(1,x));
 
+  root.addEventListener('travelstep',({detail:dy})=>{
+    if(reduce.matches||root.classList.contains('numbers-done'))return;
+    const r=scene.getBoundingClientRect();
+    const end=r.bottom<=screen.offsetHeight;
+    if(!end&&!(dy<0&&(opened||peak>.021)))return;
+    const offset=r.bottom,position=scrollY;
+    const current=active;
+    select(-1);
+    root.classList.add('numbers-done');
+    screen.classList.remove('open');
+    if(current>0){
+      shots[0].style.opacity=0;
+      shots[current].style.opacity=.25;
+    }
+    const next=scene.getBoundingClientRect();
+    window.scrollTo({top:position+(end?next.bottom-offset:next.top-dy),behavior:'instant'});
+    queue();
+  },{signal});
   function count(){
     elapsed=0;previousTime=performance.now();
     function tick(now){
@@ -3178,7 +3242,7 @@ function installWorkHover(root,sourceFor,signal){
     cancel();pending=card;
     delay=setTimeout(()=>{
       pending=null;
-      if(!signal.aborted&&!document.hidden&&!card.closest('[inert]')&&!reduced.matches&&!navigator.connection?.saveData)play(card);
+      if(!signal.aborted&&!document.hidden&&!card.closest('[inert]'))play(card);
     },ms);
   }
   function stop(){
@@ -3215,7 +3279,11 @@ function installWorkHover(root,sourceFor,signal){
     if(blend>.04 && blend<.96){cancel();return}
     const box=stage.getBoundingClientRect();
     if(box.top>=innerHeight||box.bottom<0){cancel();stop();manual=null;return}
-    if(!touch.matches&&!active&&!manual)return;
+    if(!touch.matches&&!active&&!manual){
+      const hovered=cards.find(c=>!c.closest('[inert]')&&c.parentElement.matches(':hover'));
+      if(hovered)schedule(hovered,45);
+      return;
+    }
     let best,distance=Infinity;
     for(const c of cards){
       if(c.closest("[inert]"))continue;
@@ -3235,7 +3303,7 @@ function installWorkHover(root,sourceFor,signal){
     const piece=c.parentElement,set=c.closest('.collection');
     listen(piece,'pointerenter',e=>{
       if((blend>.04&&blend<.96&&set)||e.pointerType!=='mouse')return;
-      if(!reduced.matches&&active!==c){manual=null;schedule(c,110)}
+      if(active!==c){manual=null;schedule(c,45)}
     });
     listen(piece,'pointerleave',e=>{
       if(c===pending)cancel();
@@ -3257,9 +3325,28 @@ function installWorkHover(root,sourceFor,signal){
   let current,override=false,pin=0,travel=0;
   let blend=0,target=0,paintFrame=0,lastPaint=0,lastScroll=0,settleTimer,settled=null;
   const stage=panel.querySelector('.format-stage');
-  let furthest=0;
+  let furthest=0,baseMix=0;
+  listen(root,'travelstep',({detail:dy})=>{
+    if(!travel||override||root.classList.contains('work-done'))return;
+    const r=track.getBoundingClientRect(),used=pin-r.top;
+    const position=scrollY;
+    if(used>=travel){
+      const before=sets[1].getBoundingClientRect().top;
+      const after=r.bottom<=innerHeight||used>travel+innerHeight;
+      galleryState.format='tall';
+      root.classList.add('work-done');
+      finishWork();
+      const shift=after?track.getBoundingClientRect().bottom-r.bottom:sets[1].getBoundingClientRect().top-before;
+      window.scrollTo({top:position+shift,behavior:'instant'});
+    }else if(dy<0&&used-dy>0){
+      baseMix=furthest=blend?(.12+.66*blend):0;
+      target=blend;
+      measure();
+      window.scrollTo({top:position+dy-used,behavior:'instant'});
+    }
+  });
   listen(root,'directionchange',()=>{
-    if(override)return;
+    if(override||root.classList.contains('work-done'))return;
     if(root.motionPaused){cancelAnimationFrame(paintFrame);paintFrame=lastPaint=0;clearTimeout(settleTimer)}
     else {lastScroll=NaN;queue();moveTo(target)}
   });
@@ -3301,7 +3388,7 @@ function installWorkHover(root,sourceFor,signal){
     const gap=innerWidth<=700?14:20;
     const start=headerHeight+gap;
     const extra=Math.max(0,sets[0].offsetHeight+start+26-h);
-    travel=reduced.matches||override||root.classList.contains("work-done")?0:Math.round(Math.min(460,Math.max(260,h*.46)));
+    travel=reduced.matches||override||root.classList.contains("work-done")?0:Math.round((1-baseMix)*Math.min(460,Math.max(260,h*.46)));
     // Finish the last landscape row before pinning. Reels start below the format tabs.
     const inset=travel?extra:0;
     pin=Math.min(headerHeight+12,h-stageTop-sets[0].offsetHeight-26);
@@ -3319,7 +3406,7 @@ function installWorkHover(root,sourceFor,signal){
     if(override)return;
     if(!travel||root.classList.contains('work-done'))return;
     if(root.motionPaused)return;
-    const progress=furthest=Math.max(furthest,(pin-rect.top)/travel);
+    const progress=furthest=Math.max(furthest,baseMix+(1-baseMix)*(pin-rect.top)/travel);
     if(progress===lastScroll)return;
     if(rect.bottom<0&&blend!==1){clearTimeout(settleTimer);blend=target=1;stage.style.setProperty('--mix','1');format('tall');lastScroll=progress;return}
     lastScroll=progress;
@@ -3647,9 +3734,7 @@ const signature = `<svg class="startup-signature" viewBox="117 125 463 271" aria
         <path d="M261 361 C264 355 269 347 270 349 C271 352 264 363 263 363 C267 363 274 353 278 350 C282 347 283 349 280 354 C276 360 272 363 274 360 C282 351 289 342 294 337"/>
         <path d="M283 381 C286 361 287 339 293 315 C300 287 309 260 316 250 C322 241 324 240 321 251 C315 275 302 303 294 325 C285 350 283 369 286 387 C287 366 292 342 299 317 C307 289 320 257 333 236 C341 222 348 212 352 210 C350 223 335 252 323 274 C310 299 302 326 300 349 C299 359 298 365 299 369 C300 357 301 344 308 340 C317 335 324 322 330 309 C343 283 356 257 369 235 C360 257 351 287 344 311 C339 331 339 357 331 382"/>
       </svg>`;
-function showStartup(caption        , skipLabel        ) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  if (location.hash && location.hash !== '#intro') return;
+function showStartup(caption        , skipLabel, files) {
 
   const screen = document.createElement('dialog');
   if (typeof screen.showModal !== 'function') return;
@@ -3671,8 +3756,8 @@ function showStartup(caption        , skipLabel        ) {
   const bar=screen.querySelector('.startup-meter');
   let done=0,ready=false;
   function advance(){
-    bar.setAttribute('aria-valuenow',String(++done*25));
-    bar.firstChild.style.transform='scaleX('+done/4+')';
+    bar.setAttribute('aria-valuenow',String(Math.floor(100*++done/(4+files.length))));
+    bar.firstChild.style.transform='scaleX('+done/(4+files.length)+')';
   }
   const close=()=>{if(ready&&screen.open)screen.close()};
   screen.addEventListener('cancel',e=>{if(!ready)e.preventDefault()});
@@ -3706,9 +3791,10 @@ function showStartup(caption        , skipLabel        ) {
         try{await bounded(hero.decode(),6000)}catch{hero.hidden=true}
       }
     };
-    await Promise.all([imageReady().finally(advance),bounded(document.fonts?.ready||Promise.resolve(),4500).catch(()=>{}).then(advance)]);
+    await Promise.all([loadFilms(files,advance),imageReady().finally(advance),bounded(document.fonts?.ready||Promise.resolve(),4500).catch(()=>{}).then(advance)]);
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     advance();ready=true;skip.disabled=false;
+    if(matchMedia('(prefers-reduced-motion: reduce)').matches){close();return}
     const ink=[...screen.querySelectorAll('path')].flatMap(el=>el.getAnimations?.()||[]);
     await bounded(Promise.allSettled(ink.map(a=>a.finished)),1800).catch(()=>{});
     screen.classList.add('ready');
@@ -4261,6 +4347,20 @@ function startReveals(root            ,signal            ){
 }
 
 function returnScroll(root,signal){
+  let navigating=false,timer;
+  function settle(){
+    if(!navigating||signal.aborted)return;
+    navigating=false;
+    root.dispatchEvent(new CustomEvent('travelstep',{detail:0}));
+    y=scrollY;
+  }
+  function delaySettle(){
+    clearTimeout(timer);
+    timer=setTimeout(settle,180);
+  }
+  root.addEventListener('startnavigation',()=>{navigating=true;delaySettle()},{signal});
+  for(const name of ['wheel','touchstart','pointerdown','keydown'])
+    window.addEventListener(name,settle,{passive:true,signal});
   let y=scrollY;
   root.motionPaused=false;
   const held=new Set();
@@ -4268,7 +4368,13 @@ function returnScroll(root,signal){
     const next=Math.max(0,Math.min(scrollY,document.documentElement.scrollHeight-innerHeight));
     if(next===y)return;
     const pause=next<y&&!root.hasAttribute('data-walkthrough');
+    const delta=next-y;
     y=next;
+    if(navigating)delaySettle();
+    else if(!root.hasAttribute('data-walkthrough')){
+      root.dispatchEvent(new CustomEvent('travelstep',{detail:delta}));
+      y=Math.max(0,Math.min(scrollY,document.documentElement.scrollHeight-innerHeight));
+    }
     if(root.motionPaused===pause)return;
     root.motionPaused=pause;
     if(pause){
@@ -4560,6 +4666,7 @@ function navigate(hash        , instant = false) {
   const target = document.getElementById(hash.slice(1));
   if (!target) return;
   if(target.getBoundingClientRect().top < root.querySelector('.site-header') .clientHeight)root.dispatchEvent(new Event('beforeback'));
+  if(!instant&&!reduce.matches)root.dispatchEvent(new Event('startnavigation'));
   target.tabIndex = -1;
   target.focus({preventScroll:true});
   if(hash==='#contact' && target.offsetHeight<=innerHeight+1){
@@ -4669,7 +4776,8 @@ function bindPreviews(root             , signal             ) {
   installWorkHover(root, (card             ) => ({url: videos.get(card.dataset.hoverProject )}), signal);
 }
 const startupCopy = dictionary(language);
-const finishStartup=showStartup(startupCopy.startupCaption, startupCopy.startupSkip);
+const finishStartup=showStartup(startupCopy.startupCaption, startupCopy.startupSkip,
+  [...new Set(['media-edit-interview.mp4',...projects.map(p=>p.preview.video?.mp4).filter(Boolean)])]);
 render();
 finishStartup?.();
 if (location.hash) requestAnimationFrame(() => navigate(location.hash, true));
