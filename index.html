@@ -941,7 +941,7 @@ html[lang] .bio .collaboration-stats dd{font-size:clamp(27px,2.9vw,44px)}
 .folio-text h2{font:400 clamp(32px,3.55vw,62px)/1 var(--ui);letter-spacing:-.055em}
 .folio-text h2 span{color:#aaa}
 .folio-text p{font:400 clamp(15px,1.14vw,18px)/1.52 var(--ui);color:#c8c8c8;max-width:41ch;margin-top:12px}
-.folio-text .folio-line{font:400 clamp(21px,1.85vw,30px)/1.16 var(--ui);letter-spacing:-.032em;color:var(--ink);margin:32px 0 20px;max-width:24ch}
+.folio-text .folio-line{font:650 clamp(21px,1.85vw,30px)/1.16 var(--ui);letter-spacing:-.032em;color:var(--ink);margin:32px 0 20px;max-width:24ch}
 .folio .sign-off{display:block;color:#ddd;margin:20px 0 26px}
 .folio .startup-signature{width:clamp(115px,10vw,154px)}
 .folio .social-links{margin:0}
@@ -950,6 +950,8 @@ html[lang] .bio .collaboration-stats dd{font-size:clamp(27px,2.9vw,44px)}
 .print{position:absolute;inset:0;background:#fffef9;box-shadow:0 1px 3px #30251026,0 12px 26px #30251020;display:flex;flex-direction:column;padding:3%;z-index:calc(6 - var(--level));transform:perspective(950px) rotateY(var(--lean,0deg)) rotateX(var(--pitch,0deg)) translateX(var(--shift)) rotate(var(--angle));transition:transform .55s cubic-bezier(.2,.8,.2,1)}
 .print-photo{display:block;position:relative;flex:1;overflow:hidden}
 .print-photo img{width:100%;height:100%;position:absolute;inset:0;object-fit:cover}
+.print:first-child .print-photo img{object-position:center 36%}
+.print:nth-child(2) .print-photo img{object-position:center 72%}
 .print-footer{padding:5% 1% 2%;font-size:clamp(9px,.8vw,13px)}
 .print-nav{width:80%;margin:auto;color:var(--muted)}
 .print-nav button{background:none;border:none;padding:0;min-width:34px;height:44px}
@@ -3095,14 +3097,12 @@ function installFunnel(root, signal) {
 function installPrints(root,signal,reduce){
   const stack=root.querySelector('.print-stack'),folio=root.querySelector('.folio');
   const cards=[...stack.children],nav=[...root.querySelectorAll('[data-print]')];
-  if(!cards[0].querySelector('.filled'))cards.push(cards.shift());
   const ru=document.documentElement.lang==='ru';
   cards.forEach((card,i)=>{
-    const filled=card.querySelector('.filled');
-    const name=filled?card.dataset.name:card.dataset.demo;
+    const name=card.dataset.name;
     const foot=card.querySelector('.print-footer');
     foot.firstElementChild.textContent=name;
-    foot.lastElementChild.textContent='0'+(i+1)+' / 05';
+    foot.lastElementChild.textContent='0'+(i+1)+' / 0'+cards.length;
     nav[i].setAttribute('aria-label',name);
   });
   let current=Number(root.dataset.activePrint||0),flight;
@@ -4033,27 +4033,24 @@ function identityScene(lang      ) {
   const ru=lang==='ru';
   const copy=collaboration[lang];
   const photos=[
-    ['portrait','hero/img-1181.webp','Портрет','Portrait','Кадр с обложки','Cover frame'],
-    ['','identity/the-process.webp','За монтажом','Editing desk'],
-    ['shoot','projects/project-15/cover.webp','Со съёмки','On set','Танцевальный перформанс','Dance performance'],
-    ['city','collaboration/dsc03126.jpg','Город','City','Эмпатия','Empathy'],
-    ['travel','projects/project-09/cover.webp','Путешествия','Travel','Пиксельный город','Pixel city']
+    ['about-portrait.webp','Портрет','Portrait'],
+    ['about-outdoors.webp','За работой','At work'],
+    ['about-archive.webp','Из архива','From the archive'],
   ];
   return `<section class="bio" id="about"><div class="author-sheet"><div class="wrap">
-    <div class="folio-head"><span class="eyebrow">${ru?'02 / Об авторе':'02 / About me'}</span><span>${ru?'Фотоархив':'Photo archive'} &nbsp; / &nbsp; 05</span></div>
+    <div class="folio-head"><span class="eyebrow">${ru?'02 / Об авторе':'02 / About me'}</span><span>${ru?'Фотоархив':'Photo archive'} &nbsp; / &nbsp; 0${photos.length}</span></div>
     <div class="folio">
       <div class="folio-text">
         <h2>${ru?'Сергей':'Sergey'} <span>/ Foclli</span></h2>
-        <p class="folio-line">${ru?'Иногда главное в монтаже — оставить паузу.':'Sometimes the best edit is to let a pause linger.'}</p>
-        <p>${ru?'В интервью я оставляю секунду тишины перед важным ответом. В рилсе ищу первый кадр, после которого хочется увидеть второй.':'In interviews, I leave a beat of silence before an important answer. In a reel, I look for a first frame that makes you want to see the second.'}</p>
-        <p>${ru?'Монтирую, работаю со звуком, цветом и графикой. Если нужна съёмка, беру с собой Sony α6700.':'I edit, mix sound, grade colour and design motion graphics. For shoots, I bring my Sony α6700.'}</p>
+        <p class="folio-line">${ru?'Сергей, 21 год':'Sergey, 21'}</p>
+        <p>${ru?'В сети меня знают как Foclli. Снимаю на Sony, монтирую в Adobe Premiere Pro и After Effects и делаю цветокоррекцию. Работаю с предпринимателями и авторами в разных форматах и темах: от коротких вертикальных роликов до длинных видео для YouTube, интервью и подкастов.':'Online, I go by Foclli. I shoot on Sony, edit in Adobe Premiere Pro and After Effects, and do color grading. I work with entrepreneurs and creators across a range of subjects and formats, from short vertical clips to long-form YouTube videos, interviews, and podcasts.'}</p>
         <div class="sign-off">${signature}</div>
         ${mediaLinks(lang)}
       </div>
       <div class="prints">
         <button class="print-stack" type="button" aria-label="${ru?'Следующая фотография':'Next photograph'}">
-          ${photos.map(([key,image,r,e,dr,de])=>`<span class="print" data-name="${ru?r:e}" data-demo="${ru?dr||r:de||e}">
-            <span class="print-photo" ${key?'data-photo="'+key+'"':''}><img data-image="media-${image.replaceAll("/", "-")}" alt="" draggable="false"></span>
+          ${photos.map(([image,r,e])=>`<span class="print" data-name="${ru?r:e}">
+            <span class="print-photo"><img data-image="media-${image.replaceAll("/", "-")}" alt="" draggable="false"></span>
             <span class="print-footer"><span></span><span></span></span>
           </span>`).join('')}
         </button>
