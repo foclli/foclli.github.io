@@ -1739,35 +1739,12 @@ body{overflow-anchor:none}
  *,*::before,*::after{transition:none!important;animation:none!important}
 }
 
-/* Contact sheets on the opening veil. Only the strips move. */
+/* Opening veil. */
 dialog.startup[open]{isolation:isolate;background:#0b0b0c}
 .startup:before{z-index:1}
 .startup-content{position:relative;z-index:2}
 .startup-skip{z-index:2}
-.startup-reels{position:absolute;inset:0;overflow:hidden;pointer-events:none}
-.startup-reels:after{content:'';position:absolute;inset:0;
- background:radial-gradient(ellipse 52% 59% at center,#09090afc 2%,#09090adc 32%,#09090a3d 75%,transparent),
- linear-gradient(180deg,#05050791,transparent 30% 70%,#05050791)}
-.film-wall{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(-10deg);
- width:calc(106vw + 24vh);--unit:max(12.8vw,19vh);opacity:.49}
-.film-row{display:flex;width:max-content;position:relative;gap:0;
- margin:calc(var(--unit)*.042) 0;padding:calc(var(--unit)*.073) 0;background:#030304;
- box-shadow:0 0 0 1px #ffffff20,0 6px 16px #0009;
- animation:drift-film var(--speed) linear infinite;animation-delay:var(--phase);will-change:transform}
-.film-row:nth-child(even){animation-direction:reverse}
-.film-row:before,.film-row:after{content:'';position:absolute;left:0;right:0;height:calc(var(--unit)*.031);
- background:repeating-linear-gradient(90deg,transparent 0 30%,#b5b4af 30% 70%,transparent 70% 100%) 0 0 / calc(var(--unit)*.1) 100%;
- opacity:.54}
-.film-row:before{top:calc(var(--unit)*.021)}
-.film-row:after{bottom:calc(var(--unit)*.021)}
-.film-row img{display:block;flex:none;width:var(--unit);height:calc(var(--unit)*.57);object-fit:cover;
- padding:0 calc(var(--unit)*.013);border-radius:5%;filter:saturate(.65);opacity:.87}
-@keyframes drift-film{to{transform:translate3d(-50%,0,0)}}
-@media(max-width:700px){
- .film-wall{--unit:max(33vw,18vh)}
- .startup-reels:after{background:radial-gradient(ellipse 81% 44% at center,#09090afa 0%,#09090ae6 35%,#09090a26 85%),linear-gradient(#06060699,transparent 50%,#06060699)}
-}
-@media(prefers-reduced-motion:reduce){.film-row{will-change:auto}}
+.startup .silver-dust{z-index:0;opacity:1;mask-image:radial-gradient(ellipse at center,#0006,black 55%)}
 .numbers-done .cut-picture{min-height:100svh;display:grid;align-items:center}
 .numbers-done .cut-values{padding-top:var(--header)}
 .numbers-done .cut-stat{padding:3.5svh 0}
@@ -1868,7 +1845,7 @@ function installMedia(root,signal){
 
 return {resource,installMedia};})();
 modules["dist/src/tilt.js"]=(()=>{
-// Device readings never leave the browser. Enable once per document, only by a tap.
+// Device readings never leave the browser. Use a gesture when required by the browser.
 let enabled=false,tiltOptOut=false;
 function installTilt(root,signal){
   const ru=document.documentElement.lang==='ru';
@@ -1877,7 +1854,7 @@ function installTilt(root,signal){
   const mobile=matchMedia('(any-pointer:coarse)');
   const get=s=>root.querySelector(s);
   const card=get('.card-pad'),cloud=get('.frame-cloud'),stack=get('.print-stack');
-  const chips=[...root.querySelectorAll('.tilt-switch')];
+
   const info=get('#card-instruction');
   const initial=info.textContent;
   const orientation=window.DeviceOrientationEvent,motion=window.DeviceMotionEvent;
@@ -1895,18 +1872,7 @@ function installTilt(root,signal){
   let base=null,waiting=false,state='',timeout=0,frame=0,last=0;
   let x=0,y=0,dx=0,dy=0,epoch=0;
   const clamp=n=>Math.max(-1,Math.min(1,n));
-  function labels(){
-    const available=(mobile.matches||navigator.maxTouchPoints>0)&&!reduce.matches&&canUse;
-    for(const chip of chips){
-      chip.hidden=!available;
-      chip.disabled=waiting;
-      chip.setAttribute('aria-pressed',String(enabled));
-      chip.textContent=waiting?msg('Подключение…','Connecting…'):enabled?msg('Отключить наклон','Turn tilt off'):msg('Включить наклон','Enable tilt');
-      const status=chip.parentElement.querySelector('.tilt-status');
-      status.textContent=available?state:'';
-    }
-    info.hidden=available;
-  }
+  function labels(){info.hidden=false}
   function dispatch(reset=false){
     const value={x,y};
     if(reset||seen.has(card))card.dispatchEvent(new CustomEvent('incline',{detail:value}));
@@ -1959,17 +1925,26 @@ function installTilt(root,signal){
     window.addEventListener('deviceorientation',sample,{passive:true,signal});
     timeout=setTimeout(()=>stop(),4500);
   }
-  async function toggle(){
-    if(enabled){tiltOptOut=true;stop();return}
-    if(waiting||!canUse||reduce.matches)return;
-    const token=++epoch;
-    waiting=true;state='';labels();
-    let grant=false;
-    try{grant=typeof sensor.requestPermission!=='function'||await sensor.requestPermission()==='granted'}catch{}
-    if(signal.aborted||token!==epoch)return;
-    tiltOptOut=!grant;
-    if(!grant){stop(msg('Нет доступа к датчику. Управляй пальцем.','Access denied. Drag instead.'));return}
-    connect();
+  function startTilt(){
+    if(!canUse||reduce.matches||tiltOptOut||!(mobile.matches||navigator.maxTouchPoints>0))return;
+    if(enabled||!sensor.requestPermission){connect();return}
+    const request=async event=>{
+      if(signal.aborted||waiting||enabled||tiltOptOut||reduce.matches)return;
+      if(event&&!event.isTrusted)return;
+      waiting=true;
+      try{
+        const result=await sensor.requestPermission();
+        if(signal.aborted)return;
+        if(result==='granted'){connect();return}
+        tiltOptOut=true;
+      }catch(error){
+        if(!signal.aborted&&!event&&error.name==='NotAllowedError'){
+          for(const type of ['touchend','click'])document.addEventListener(type,request,{capture:true,passive:true,signal});
+        }else tiltOptOut=true;
+      }
+      waiting=false;
+    };
+    request();
   }
   const dust=installDust(root,signal,reduce);
   const observer=new IntersectionObserver(entries=>{
@@ -1979,12 +1954,12 @@ function installTilt(root,signal){
     if(enabled)dispatch();
   },{rootMargin:'60px'});
   for(const el of [card,cloud,stack])observer.observe(el);
-  for(const chip of chips)on(chip,'click',toggle);
+
   on(reduce,'change',()=>stop());
   on(mobile,'change',labels);
   on(document,'visibilitychange',()=>{if(enabled)centre()});
   on(window,'orientationchange',()=>{if(enabled)centre()});
-  if(canUse&&!reduce.matches&&(enabled||(!tiltOptOut&&!sensor.requestPermission&&(mobile.matches||navigator.maxTouchPoints>0))))connect();else labels();
+  startTilt();
   on(signal,'abort',()=>{observer.disconnect();cancelAnimationFrame(frame);clearTimeout(timeout);info.textContent=initial});
 }
 
@@ -2011,7 +1986,7 @@ function flecks(seed,count){
   return 'url('+tile.toDataURL()+')';
 }
 function installDust(root,signal,reduce){
-  const areas=root.querySelectorAll('.exposure,#work,.author-sheet,.cut-picture,.ed-pin,#collaboration,#contact');
+  const areas=document.querySelectorAll('dialog.startup,.exposure,#work,.author-sheet,.cut-picture,.ed-pin,#collaboration,#contact');
   const layers=new Set(),motion=new Map();
   const low=navigator.connection?.saveData;
   const io=new IntersectionObserver(entries=>{
@@ -2054,6 +2029,15 @@ function installDust(root,signal,reduce){
     if(area.classList.contains('cut-picture'))area.querySelector('.cut-values').before(layer);
     else area.append(layer);
     all.push(layer);io.observe(layer);
+    if(area.matches('dialog.startup')){
+      motes??=[flecks(1605,34),flecks(5362,17)];
+      [...layer.children].forEach((el,i)=>el.style.backgroundImage=motes[i]);
+      area.addEventListener('close',()=>{
+        io.unobserve(layer);layers.delete(layer);
+        for(const loop of motion.get(layer)||[])loop?.cancel();
+        motion.delete(layer);all.splice(all.indexOf(layer),1);
+      },{once:true,signal});
+    }
   }
   document.addEventListener('visibilitychange',sync,{signal});
   reduce.addEventListener('change',sync,{signal});
@@ -3821,7 +3805,6 @@ function showStartup(caption        , skipLabel, files) {
   screen.className = 'startup';
   screen.setAttribute('aria-labelledby', 'startup-caption');
   screen.innerHTML = `
-    <div class="startup-reels" aria-hidden="true"><div class="film-wall"></div></div>
     <div class="startup-content">
       <p class="startup-caption" id="startup-caption" tabindex="-1" autofocus></p>
       ${signature}
@@ -3843,28 +3826,6 @@ function showStartup(caption        , skipLabel, files) {
   skip.addEventListener('click',close);
   screen.addEventListener('animationend',e=>{if(e.animationName==='startup-exit')close()});
   screen.showModal();
-  const wall=screen.querySelector('.film-wall');
-  const covers=modules["dist/src/content/projects.js"].projects.map(p=>p.preview.image).filter(Boolean);
-  const frames=[...covers,...[2,4,7,10,13,16,18,21,24,26,28,31,33].map(i=>'media-frames-'+i+'.webp')];
-  const narrow=matchMedia('(max-width:700px)').matches;
-  const count=narrow?5:10;
-  for(let row=0;row<9;row++){
-    const track=document.createElement('div');
-    track.className='film-row';
-    track.style.setProperty('--speed',(count*[14,19,16,23,17,21,15,18,22][row])+'s');
-    track.style.setProperty('--phase',(-.39-row*2.83)+'s');
-    for(let col=0;col<2*count;col++){
-      const img=new Image();
-      img.alt='';img.decoding='async';img.fetchPriority='low';
-      img.onload=()=>{if(screen.open&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
-        img.animate?.([{opacity:0},{opacity:.87}],{duration:650,easing:'ease-out'})};
-      img.onerror=()=>img.style.visibility='hidden';
-      img.src=frames[(row*11+(col%count)*7)%frames.length];
-      track.append(img);
-    }
-    wall.append(track);
-  }
-
   for (const stroke of screen.querySelectorAll('path')) {
     // Keep the final dash longer than the path, with a positive offset at the end.
     const dashLength = Math.ceil(stroke.getTotalLength()) + 4;
@@ -3896,7 +3857,7 @@ function showStartup(caption        , skipLabel, files) {
     const catalogue=modules["dist/src/content/projects.js"].projects;
     const priorityFiles=catalogue.filter(project=>priorityIds.has(project.id))
       .map(project=>project.preview.video?.mp4).filter(Boolean);
-    // Include every local still, including covers, film-wall frames and backgrounds
+    // Include every local still, including covers, portfolio stills and backgrounds
     // used by sections that are mounted later.
     const imageManifest=["media-collaboration-dsc03126.jpg", "media-collaboration-strip.jpg", "media-edit-clean.jpg", "media-edit-graph.jpg", "media-edit-name.jpg", "media-edit-phone.jpg", "media-frames-0.webp", "media-frames-1.webp", "media-frames-10.webp", "media-frames-11.webp", "media-frames-12.webp", "media-frames-13.webp", "media-frames-14.webp", "media-frames-15.webp", "media-frames-16.webp", "media-frames-17.webp", "media-frames-18.webp", "media-frames-19.webp", "media-frames-2.webp", "media-frames-20.webp", "media-frames-21.webp", "media-frames-22.webp", "media-frames-23.webp", "media-frames-24.webp", "media-frames-25.webp", "media-frames-26.webp", "media-frames-27.webp", "media-frames-28.webp", "media-frames-29.webp", "media-frames-3.webp", "media-frames-30.webp", "media-frames-31.webp", "media-frames-32.webp", "media-frames-33.webp", "media-frames-34.webp", "media-frames-4.webp", "media-frames-5.webp", "media-frames-6.webp", "media-frames-7.webp", "media-frames-8.webp", "media-frames-9.webp", "media-hero-img-1181-mobile.webp", "media-hero-img-1181.webp", "media-identity-the-process.webp", "media-projects-project-02-cover-v353.webp", "media-projects-project-03-cover-v353.webp", "media-projects-project-04-cover-v353.webp", "media-projects-project-05-cover-v356.webp", "media-projects-project-06-cover-v353.webp", "media-projects-project-07-cover-v356.webp", "media-projects-project-08-cover.webp", "media-projects-project-09-cover.webp", "media-projects-project-10-cover.webp", "media-projects-project-11-cover.webp", "media-projects-project-12-cover.webp", "media-projects-project-13-cover.webp", "media-projects-project-14-cover.webp", "media-projects-project-15-cover.webp", "media-projects-project-17-cover.webp", "media-projects-project-18-cover.webp", "media-projects-project-20-cover.webp", "media-telegram.png"];
     const images=[...new Set([...imageManifest,...catalogue.map(p=>p.preview.image),
@@ -4315,7 +4276,7 @@ function workCards(lang      ) {
       return `<button type="button" tabindex="${i===17?0:-1}" aria-label="${esc(name)} · ${i+1}" data-title="${esc(name)}" aria-pressed="false"><img data-image="media-frames-${i}.webp" alt="" draggable="false" decoding="async"></button>`;
     }).join('')}
    </div>
-   <div class="frame-note"><span>${ru?'Графика и эффекты':'Graphics & effects'}</span><span class="frame-count">01 — 35</span></div><span class="tilt-slot"><button type="button" class="tilt-switch" hidden></button><span class="tilt-status" role="status"></span></span></div>
+   <div class="frame-note"><span>${ru?'Графика и эффекты':'Graphics & effects'}</span><span class="frame-count">01 — 35</span></div></div>
   </div>
   <div class="browser-bar"><div class="bar-formats" role="group" aria-label="${ru?'Формат работ':'Work format'}"><button data-format="wide" aria-pressed="true">${ru?'Видео':'Videos'} <span>16:9</span></button><button data-format="tall" aria-pressed="false">${ru?'Рилсы':'Reels'} <span>9:16</span></button></div></div>
   <div class="format-stage">
@@ -4447,7 +4408,7 @@ function contactStrip(lang      ) {
           </span>
         </span>
       </button>
-      <div class="card-help"><span class="tilt-slot"><button type="button" class="tilt-switch" hidden></button><span class="tilt-status" role="status"></span></span><span id="card-instruction">${ru?'Потяни, чтобы вращать':'Drag to rotate'}</span><button type="button" class="flip-metal"></button></div>
+      <div class="card-help"><span id="card-instruction">${ru?'Потяни, чтобы вращать':'Drag to rotate'}</span><button type="button" class="flip-metal"></button></div>
       <div class="contact-actions">
         ${link(ru?'Написать в Telegram':'Message me on Telegram',direct,'discussion','contact_click')}
         ${mediaLinks(lang,"contact-social")}
