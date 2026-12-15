@@ -3791,7 +3791,14 @@ function showStartup(caption        , skipLabel, files) {
         try{await bounded(hero.decode(),6000)}catch{hero.hidden=true}
       }
     };
-    await Promise.all([loadFilms(files,advance),imageReady().finally(advance),bounded(document.fonts?.ready||Promise.resolve(),4500).catch(()=>{}).then(advance)]);
+    // One shared deadline prevents retries accumulating across the whole queue.
+    let waiting=true;
+    const downloads=loadFilms(files,()=>{if(waiting)advance()});
+    const videos=bounded(downloads,90000).catch(()=>{
+      waiting=false;
+      done=files.length+3;
+    });
+    await Promise.all([videos,imageReady().finally(advance),bounded(document.fonts?.ready||Promise.resolve(),4500).catch(()=>{}).then(advance)]);
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     advance();ready=true;skip.disabled=false;
     if(matchMedia('(prefers-reduced-motion: reduce)').matches){close();return}
