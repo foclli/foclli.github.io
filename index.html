@@ -336,7 +336,7 @@ dialog.startup[open]{
 }
 .startup-skip:focus-visible{outline-offset:0}
 @keyframes startup-ink{to{stroke-dashoffset:1px}}
-@keyframes startup-exit{to{transform:translateY(100%)}}
+@keyframes startup-exit{to{opacity:0}}
 
 /* Funnel preview: a single, quiet follow-up and a demonstrable editing choice. */
 .identity-process,.identity-process[data-active="true"]{opacity:1}
@@ -1738,6 +1738,41 @@ body{overflow-anchor:none}
  .silver-dust{display:none}
  *,*::before,*::after{transition:none!important;animation:none!important}
 }
+
+/* Contact sheets on the opening veil. Only the strips move. */
+dialog.startup[open]{isolation:isolate;background:#0b0b0c}
+.startup:before{z-index:1}
+.startup-content{position:relative;z-index:2}
+.startup-skip{z-index:2}
+.startup-reels{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.startup-reels:after{content:'';position:absolute;inset:0;
+ background:radial-gradient(ellipse 52% 59% at center,#09090afc 2%,#09090adc 32%,#09090a3d 75%,transparent),
+ linear-gradient(180deg,#05050791,transparent 30% 70%,#05050791)}
+.film-wall{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(-10deg);
+ width:calc(106vw + 24vh);--unit:max(12.8vw,19vh);opacity:.49}
+.film-row{display:flex;width:max-content;position:relative;gap:0;
+ margin:calc(var(--unit)*.042) 0;padding:calc(var(--unit)*.073) 0;background:#030304;
+ box-shadow:0 0 0 1px #ffffff20,0 6px 16px #0009;
+ animation:drift-film var(--speed) linear infinite;animation-delay:var(--phase);will-change:transform}
+.film-row:nth-child(even){animation-direction:reverse}
+.film-row:before,.film-row:after{content:'';position:absolute;left:0;right:0;height:calc(var(--unit)*.031);
+ background:repeating-linear-gradient(90deg,transparent 0 30%,#b5b4af 30% 70%,transparent 70% 100%) 0 0 / calc(var(--unit)*.1) 100%;
+ opacity:.54}
+.film-row:before{top:calc(var(--unit)*.021)}
+.film-row:after{bottom:calc(var(--unit)*.021)}
+.film-row img{display:block;flex:none;width:var(--unit);height:calc(var(--unit)*.57);object-fit:cover;
+ padding:0 calc(var(--unit)*.013);border-radius:5%;filter:saturate(.65);opacity:.87}
+@keyframes drift-film{to{transform:translate3d(-50%,0,0)}}
+@media(max-width:700px){
+ .film-wall{--unit:max(33vw,18vh)}
+ .startup-reels:after{background:radial-gradient(ellipse 81% 44% at center,#09090afa 0%,#09090ae6 35%,#09090a26 85%),linear-gradient(#06060699,transparent 50%,#06060699)}
+}
+@media(prefers-reduced-motion:reduce){.film-row{will-change:auto}}
+.numbers-done .cut-picture{min-height:100svh;display:grid;align-items:center}
+.numbers-done .cut-values{padding-top:var(--header)}
+.numbers-done .cut-stat{padding:3.5svh 0}
+.numbers-done .cut-stat .cut-value{font-size:min(15vw,12svh,108px)}
+.numbers-done .cut-caption{margin-top:clamp(10px,1.6svh,20px)}
 </style>
 </head>
 <body>
@@ -2581,15 +2616,14 @@ function installEditor(root,signal,reduce){
     const used=(parseFloat(getComputedStyle(pin).top)||0)-r.top;
     const run=r.height-pin.offsetHeight;
     if(run<=0)return;
-    const position=scrollY;
     if(used>=run){
+      root.retainSpace(run);
       root.classList.add('edit-done');
-      window.scrollTo({top:position-run,behavior:'instant'});
       queue();
     }else if(dy<0&&used-dy>0&&autoStart===null){
       base=progress??0;
+      root.retainSpace(used-dy);
       scene.style.setProperty('--remaining',1-base);
-      window.scrollTo({top:position+dy-used,behavior:'instant'});
       queue();
     }
   });
@@ -2892,17 +2926,38 @@ function installNumbers(root,signal,reduce){
     const r=scene.getBoundingClientRect();
     const end=r.bottom<=screen.offsetHeight;
     if(!end&&!(dy<0&&(opened||peak>.021)))return;
-    const offset=r.bottom,position=scrollY;
+    // Preallocate before measuring the shorter section so scrollY cannot
+    // be clamped to the new document end on a deep link to Contact.
+    const buffer=end?r.height:0;
     const current=active;
+    const focus=stats[current]?.querySelector('.cut-value');
+    const from=focus?.getBoundingClientRect();
+    const alpha=focus?Number(getComputedStyle(stats[current]).opacity):0;
+    const background=shots.map(shot=>Number(getComputedStyle(shot).opacity));
+    if(buffer)root.retainSpace(buffer);
     select(-1);
     root.classList.add('numbers-done');
     screen.classList.remove('open');
-    if(current>0){
-      shots[0].style.opacity=0;
-      shots[current].style.opacity=.25;
-    }
     const next=scene.getBoundingClientRect();
-    window.scrollTo({top:position+(end?next.bottom-offset:next.top-dy),behavior:'instant'});
+    root.retainSpace(end?r.bottom-next.bottom:-dy-next.top);
+    const visible=screen.getBoundingClientRect();
+    if(visible.bottom>0&&visible.top<innerHeight){
+      shots.forEach((shot,i)=>{
+        shot.style.opacity=i===Math.max(0,current)?'.25':'0';
+        shot.animate?.([{opacity:background[i]},{opacity:Number(shot.style.opacity)}],{duration:420});
+      });
+      for(const stat of stats){
+        const value=stat.querySelector('.cut-value');
+        if(value===focus&&alpha>.05){
+          const to=value.getBoundingClientRect();
+          const shift=from.top+from.height/2-to.top-to.height/2+(end?0:-dy);
+          value.animate?.([{transform:'translateY('+shift+'px) scale('+from.width/to.width+')',opacity:alpha},
+            {transform:'none',opacity:1}],{duration:490,easing:'cubic-bezier(.2,.68,.22,1)'});
+        }
+        const incoming=value===focus&&alpha>.05?stat.querySelector('.cut-caption'):stat;
+        incoming.animate?.([{opacity:0},{opacity:1}],{delay:135,duration:370,fill:'backwards'});
+      }
+    }
     queue();
   },{signal});
   function count(){
@@ -3329,20 +3384,32 @@ function installWorkHover(root,sourceFor,signal){
   listen(root,'travelstep',({detail:dy})=>{
     if(!travel||override||root.classList.contains('work-done'))return;
     const r=track.getBoundingClientRect(),used=pin-r.top;
-    const position=scrollY;
     if(used>=travel){
       const before=sets[1].getBoundingClientRect().top;
+      const wideTop=sets[0].getBoundingClientRect().top;
+      const mix=smooth(blend);
       const after=r.bottom<=innerHeight||used>travel+innerHeight;
+      if(after)root.retainSpace(r.height);
       galleryState.format='tall';
       root.classList.add('work-done');
       finishWork();
       const shift=after?track.getBoundingClientRect().bottom-r.bottom:sets[1].getBoundingClientRect().top-before;
-      window.scrollTo({top:position+shift,behavior:'instant'});
+      root.retainSpace(-shift);
+      // A fast swipe can reach the boundary before the normal blend catches up.
+      if(!after&&mix<.99&&!reduced.matches){
+        const options={duration:280,easing:'cubic-bezier(.25,.65,.32,1)'};
+        const offset=wideTop-sets[0].getBoundingClientRect().top;
+        sets[0].animate?.([
+          {opacity:Math.max(0,1-mix*1.45),transform:'translateY('+offset+'px)'},
+          {opacity:0,transform:'translateY('+(offset-12)+'px)'}
+        ],options);
+        sets[1].animate?.([{opacity:Math.max(0,mix*1.45-.45)},{opacity:1}],options);
+      }
     }else if(dy<0&&used-dy>0){
       baseMix=furthest=blend?(.12+.66*blend):0;
       target=blend;
       measure();
-      window.scrollTo({top:position+dy-used,behavior:'instant'});
+      root.retainSpace(used-dy);
     }
   });
   listen(root,'directionchange',()=>{
@@ -3741,6 +3808,7 @@ function showStartup(caption        , skipLabel, files) {
   screen.className = 'startup';
   screen.setAttribute('aria-labelledby', 'startup-caption');
   screen.innerHTML = `
+    <div class="startup-reels" aria-hidden="true"><div class="film-wall"></div></div>
     <div class="startup-content">
       <p class="startup-caption" id="startup-caption" tabindex="-1" autofocus></p>
       ${signature}
@@ -3766,6 +3834,27 @@ function showStartup(caption        , skipLabel, files) {
   skip.addEventListener('click',close);
   screen.addEventListener('animationend',e=>{if(e.animationName==='startup-exit')close()});
   screen.showModal();
+  const wall=screen.querySelector('.film-wall');
+  const covers=modules["dist/src/content/projects.js"].projects.map(p=>p.preview.image).filter(Boolean);
+  const frames=[...covers,...[2,4,7,10,13,16,18,21,24,26,28,31,33].map(i=>'media-frames-'+i+'.webp')];
+  const narrow=matchMedia('(max-width:700px)').matches;
+  const count=narrow?5:10;
+  for(let row=0;row<9;row++){
+    const track=document.createElement('div');
+    track.className='film-row';
+    track.style.setProperty('--speed',(count*[14,19,16,23,17,21,15,18,22][row])+'s');
+    track.style.setProperty('--phase',(-.39-row*2.83)+'s');
+    for(let col=0;col<2*count;col++){
+      const img=new Image();
+      img.alt='';img.decoding='async';img.fetchPriority='low';
+      img.onload=()=>{if(screen.open&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
+        img.animate?.([{opacity:0},{opacity:.87}],{duration:650,easing:'ease-out'})};
+      img.onerror=()=>img.style.visibility='hidden';
+      img.src=frames[(row*11+(col%count)*7)%frames.length];
+      track.append(img);
+    }
+    wall.append(track);
+  }
 
   for (const stroke of screen.querySelectorAll('path')) {
     // Keep the final dash longer than the path, with a positive offset at the end.
@@ -4354,6 +4443,30 @@ function startReveals(root            ,signal            ){
 }
 
 function returnScroll(root,signal){
+  // Reuse consumed space above the viewport until momentum ends. Changing
+  // scrollTop during a swipe makes WebKit interrupt the gesture.
+  let credit=0,releaseTimer;
+  function release(){
+    if(!credit)return;
+    const destination=Math.max(0,scrollY-credit);
+    credit=0;
+    root.style.removeProperty('padding-top');
+    root.style.removeProperty('margin-top');
+    window.scrollTo({top:destination,behavior:'instant'});
+    y=scrollY;
+  }
+  function later(){
+    clearTimeout(releaseTimer);
+    releaseTimer=setTimeout(release,220);
+  }
+  root.retainSpace=amount=>{
+    credit+=amount;
+    root.style.paddingTop=Math.max(0,credit)+'px';
+    root.style.marginTop=Math.min(0,credit)+'px';
+    later();
+  };
+  signal.addEventListener('abort',()=>{clearTimeout(releaseTimer);release()},{once:true});
+  root.addEventListener('startnavigation',release,{signal});
   let navigating=false,timer;
   function settle(){
     if(!navigating||signal.aborted)return;
@@ -4374,6 +4487,10 @@ function returnScroll(root,signal){
   function direction(){
     const next=Math.max(0,Math.min(scrollY,document.documentElement.scrollHeight-innerHeight));
     if(next===y)return;
+    if(credit){
+      if(next<=Math.max(credit,0)+innerHeight){release();return}
+      later();
+    }
     const pause=next<y&&!root.hasAttribute('data-walkthrough');
     const delta=next-y;
     y=next;
@@ -4386,6 +4503,7 @@ function returnScroll(root,signal){
     root.motionPaused=pause;
     if(pause){
       for(const area of root.querySelectorAll('.cut-picture,.folio,.reveal,.sign-off,.cut-shutter')){
+        if(area.matches('.numbers-done .cut-picture'))continue;
         for(const a of area.getAnimations?.({subtree:true})||[]){
           if(a.playState==='running'&&!a.effect?.target?.closest('.silver-dust')&&a.effect?.getTiming().iterations!==Infinity){
             a.pause();held.add(a);
@@ -4566,7 +4684,8 @@ function startMotion(root             , signal             ) {
     const atEnd=scrollY>0 && scrollY+innerHeight>=document.documentElement.scrollHeight-2;
     const active=atEnd?scenes.at(-1) :scenes.findLast(section=>section.getBoundingClientRect().top<=marker+1)||scenes[0];
     const progress=Math.min(1,Math.max(0,-cover.getBoundingClientRect().top/cover.offsetHeight));
-    const reading=Math.min(1,Math.max(0,scrollY/Math.max(1,document.documentElement.scrollHeight-innerHeight)));
+    const heldSpace=parseFloat(root.style.paddingTop)||parseFloat(root.style.marginTop)||0;
+    const reading=Math.min(1,Math.max(0,(scrollY-heldSpace)/Math.max(1,document.documentElement.scrollHeight-heldSpace-innerHeight)));
     header.style.setProperty('--reading',reading.toFixed(5));
     if(header.dataset.scene!==active.id){
       header.dataset.scene=active.id;
