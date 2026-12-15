@@ -1786,6 +1786,7 @@ async function loadFilms(files,advance){
   async function worker(){
     while(pending.length){
       const path=pending.shift();
+      if(filmsReady.has(path)){advance();continue}
       for(let attempt=0;attempt<2;attempt++){
         const controller=new AbortController();
         const timer=setTimeout(()=>controller.abort(),90000);
@@ -1830,7 +1831,17 @@ function installMedia(root,signal){
       }else{
         node.loading='eager';
         node.decoding='async';
-        node.src=resource(node.dataset.image);
+        const path=node.dataset.image;
+        let retried=false;
+        node.addEventListener('error',()=>{
+          if(!retried){
+            retried=true;
+            setTimeout(()=>{if(node.isConnected)node.src=resource(path)},1200);
+          }else{
+            node.classList.add('image-unavailable');
+          }
+        });
+        node.src=resource(path);
       }
     }
   }
@@ -3802,6 +3813,8 @@ const signature = `<svg class="startup-signature" viewBox="117 125 463 271" aria
         <path d="M283 381 C286 361 287 339 293 315 C300 287 309 260 316 250 C322 241 324 240 321 251 C315 275 302 303 294 325 C285 350 283 369 286 387 C287 366 292 342 299 317 C307 289 320 257 333 236 C341 222 348 212 352 210 C350 223 335 252 323 274 C310 299 302 326 300 349 C299 359 298 365 299 369 C300 357 301 344 308 340 C317 335 324 322 330 309 C343 283 356 257 369 235 C360 257 351 287 344 311 C339 331 339 357 331 382"/>
       </svg>`;
 function showStartup(caption        , skipLabel, files) {
+  const {resource}=modules["dist/src/assets.js"];
+
 
   const screen = document.createElement('dialog');
   if (typeof screen.showModal !== 'function') return;
@@ -3823,10 +3836,6 @@ function showStartup(caption        , skipLabel, files) {
 
   const bar=screen.querySelector('.startup-meter');
   let done=0,ready=false;
-  function advance(){
-    bar.setAttribute('aria-valuenow',String(Math.floor(100*++done/(4+files.length))));
-    bar.firstChild.style.transform='scaleX('+done/(4+files.length)+')';
-  }
   const close=()=>{if(ready&&screen.open)screen.close()};
   screen.addEventListener('cancel',e=>{if(!ready)e.preventDefault()});
   screen.addEventListener('close',()=>screen.remove(),{once:true});
@@ -3865,7 +3874,6 @@ function showStartup(caption        , skipLabel, files) {
     }, {once: true});
   }
   return async function afterMount(){
-    advance();
     const hero=document.querySelector('#intro img');
     function bounded(job,ms){
       let timer;
@@ -3880,16 +3888,61 @@ function showStartup(caption        , skipLabel, files) {
         try{await bounded(hero.decode(),6000)}catch{hero.hidden=true}
       }
     };
-    // One shared deadline prevents retries accumulating across the whole queue.
+    // Prioritize the first visible row in each format, in catalogue order.
+    const cards=[...document.querySelectorAll('.collection')];
+    const priorityCards=cards.flatMap(group=>[...group.querySelectorAll('[data-hover-project]')]
+      .slice(0,group.dataset.kind==='tall'?4:3));
+    const priorityIds=new Set(priorityCards.map(card=>card.dataset.hoverProject));
+    const catalogue=modules["dist/src/content/projects.js"].projects;
+    const priorityFiles=catalogue.filter(project=>priorityIds.has(project.id))
+      .map(project=>project.preview.video?.mp4).filter(Boolean);
+    // Include every local still, including covers, film-wall frames and backgrounds
+    // used by sections that are mounted later.
+    const imageManifest=["media-collaboration-dsc03126.jpg", "media-collaboration-strip.jpg", "media-edit-clean.jpg", "media-edit-graph.jpg", "media-edit-name.jpg", "media-edit-phone.jpg", "media-frames-0.webp", "media-frames-1.webp", "media-frames-10.webp", "media-frames-11.webp", "media-frames-12.webp", "media-frames-13.webp", "media-frames-14.webp", "media-frames-15.webp", "media-frames-16.webp", "media-frames-17.webp", "media-frames-18.webp", "media-frames-19.webp", "media-frames-2.webp", "media-frames-20.webp", "media-frames-21.webp", "media-frames-22.webp", "media-frames-23.webp", "media-frames-24.webp", "media-frames-25.webp", "media-frames-26.webp", "media-frames-27.webp", "media-frames-28.webp", "media-frames-29.webp", "media-frames-3.webp", "media-frames-30.webp", "media-frames-31.webp", "media-frames-32.webp", "media-frames-33.webp", "media-frames-34.webp", "media-frames-4.webp", "media-frames-5.webp", "media-frames-6.webp", "media-frames-7.webp", "media-frames-8.webp", "media-frames-9.webp", "media-hero-img-1181-mobile.webp", "media-hero-img-1181.webp", "media-identity-the-process.webp", "media-projects-project-02-cover-v353.webp", "media-projects-project-03-cover-v353.webp", "media-projects-project-04-cover-v353.webp", "media-projects-project-05-cover-v356.webp", "media-projects-project-06-cover-v353.webp", "media-projects-project-07-cover-v356.webp", "media-projects-project-08-cover.webp", "media-projects-project-09-cover.webp", "media-projects-project-10-cover.webp", "media-projects-project-11-cover.webp", "media-projects-project-12-cover.webp", "media-projects-project-13-cover.webp", "media-projects-project-14-cover.webp", "media-projects-project-15-cover.webp", "media-projects-project-17-cover.webp", "media-projects-project-18-cover.webp", "media-projects-project-20-cover.webp", "media-telegram.png"];
+    const images=[...new Set([...imageManifest,...catalogue.map(p=>p.preview.image),
+      ...[...document.querySelectorAll('[data-image],[data-poster]')]
+        .map(n=>n.dataset.image||n.dataset.poster)].filter(Boolean))];
+    async function prepareImage(path){
+      for(let attempt=0;attempt<2;attempt++){
+        const image=new Image();
+        image.decoding='async';
+        image.src=resource(path);
+        try{await bounded(image.decode(),attempt?12000:25000);return}
+        catch{image.removeAttribute('src')}
+      }
+      console.warn('Image fallback',path);
+    }
+    const total=priorityFiles.length+images.length+2;
     let waiting=true;
-    const downloads=loadFilms(files,()=>{if(waiting)advance()});
-    const videos=bounded(downloads,90000).catch(()=>{
-      waiting=false;
-      done=files.length+3;
-    });
-    await Promise.all([videos,imageReady().finally(advance),bounded(document.fonts?.ready||Promise.resolve(),4500).catch(()=>{}).then(advance)]);
+    function tick(){
+      if(!waiting)return;
+      const percent=Math.min(100,Math.round(100*++done/total));
+      bar.setAttribute('aria-valuenow',String(percent));
+      bar.firstChild.style.transform='scaleX('+percent/100+')';
+    }
+    async function prepareImages(){
+      const pending=images.slice();
+      async function worker(){
+        while(pending.length){
+          await prepareImage(pending.shift());
+          tick();
+        }
+      }
+      await Promise.all(Array.from({length:6},worker));
+    }
+    const priority=loadFilms(priorityFiles,tick);
+    await Promise.all([
+      priority, prepareImages(),
+      imageReady().finally(tick),
+      bounded(document.fonts?.ready||Promise.resolve(),4500).catch(()=>{}).then(tick)
+    ]);
+    waiting=false;
+    // The remaining videos can download after the site becomes available.
+    loadFilms(files.filter(path=>!priorityFiles.includes(path)),()=>{}).catch(()=>{});
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    advance();ready=true;skip.disabled=false;
+    bar.setAttribute('aria-valuenow','100');
+    bar.firstChild.style.transform='scaleX(1)';
+    ready=true;skip.disabled=false;
     if(matchMedia('(prefers-reduced-motion: reduce)').matches){close();return}
     const ink=[...screen.querySelectorAll('path')].flatMap(el=>el.getAnimations?.()||[]);
     await bounded(Promise.allSettled(ink.map(a=>a.finished)),1800).catch(()=>{});
