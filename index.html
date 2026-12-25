@@ -282,7 +282,7 @@ const layers=sequence.map((id,k)=>{
  const el=k?reel.cloneNode(false):reel
  if(k){el.removeAttribute('id');reel.after(el)}
  el.disablePictureInPicture=true;el.muted=true;el.preload='auto'
- el.style.opacity=k?'0':'1';el.src='preview-'+id+'.mp4'
+ el.style.opacity=k?'0':'1';el.src='hero-'+id+'.mp4'
  if(!k)el.poster=clips[id][1]
  if(id===21)el.currentTime=.95
  return el
@@ -331,7 +331,7 @@ watch.observe(b)
 function start(){
  if(active===b)return
  clearPreview();active=b;b.classList.add('loading')
- if(!vid.src||vid.error)vid.src='preview-'+n+'.mp4'
+ if(!vid.src||vid.error)vid.src=mp4
  vid.play().catch(()=>{if(active===b&&!vid.paused)return;if(active===b)clearPreview()})
 }
 vid.onplaying=()=>{
